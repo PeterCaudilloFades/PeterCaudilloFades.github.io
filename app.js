@@ -1,0 +1,165 @@
+const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
+const pad = n => String(n).padStart(2, '0');
+const key = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+const fmt = (ms, o) => new Intl.DateTimeFormat('en-US', {timeZone: ZONE, ...o}).format(ms);
+const dayOf = ms => fmt(ms, {year:'numeric', month:'2-digit', day:'2-digit'}).replace(/(\d+)\/(\d+)\/(\d+)/, '$3-$1-$2');
+const clock = ms => fmt(ms, {hour:'numeric', minute:'2-digit'});
+const hhmm = ms => fmt(ms, {hour:'2-digit', minute:'2-digit', hourCycle:'h23'});
+const at = (day, time) => Date.parse(`${day}T${time}:00${OFFSET}`);
+const say = (text, id = 'msg') => { $(id).textContent = text; $(id).hidden = !text; };
+const ok = ({data, error}) => { if (error) throw error; return data; };
+const run = async (job, id) => { say('', id); try { await job(); } catch (e) {
+  say(e.code === '23P01' ? 'That time is already taken.' : e.message, id); } };
+
+let items = [], picked = dayOf(Date.now()), month = new Date(picked + 'T00:00'), editing = null;
+month.setDate(1);
+const form = $('edit').elements;
+
+async function show() {
+  const session = ok(await db.auth.getSession()).session;
+  let page = ['book', 'admin'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'home';
+  if (page === 'admin' && !session) page = 'login';
+  for (const id of ['home', 'book', 'login', 'admin']) $(id).hidden = id !== page;
+  $('logout').hidden = !session;
+
+  const s = ok(await db.from('settings').select('*').single());
+  document.title = $('shop').textContent = s.shop_name;
+  $('about').textContent = s.about; $('services').textContent = s.services;
+  $('book-link').hidden = !s.booking_enabled;
+  if (page === 'book' && !s.booking_enabled) return location.hash = 'home';
+
+  const media = ok(await db.from('media').select('*').order('created_at', {ascending: false}));
+  $('gallery').replaceChildren(...media.map(m => el('figure', {},
+    m.kind === 'photo' ? el('img', {src: m.url, alt: m.caption || 'Haircut photo'})
+    : m.kind === 'video' ? el('video', {src: m.url, controls: true})
+    : el('iframe', {src: m.url, title: m.caption || 'Video', allowFullscreen: true}),
+    el('figcaption', {textContent: m.caption || ''}))));
+
+  if (page === 'book') {
+    const slots = ok(await db.rpc('open_slots'));
+    $('book-form').elements.slot.replaceChildren(...slots.map(x => new Option(
+      fmt(Date.parse(x.starts_at), {weekday:'short', month:'short', day:'numeric', hour:'numeric', minute:'2-digit'}), x.id)));
+  }
+  if (page === 'admin') {
+    const f = $('settings').elements;
+    for (const k of ['shop_name', 'about', 'services']) f[k].value = s[k];
+    f.booking_enabled.checked = s.booking_enabled;
+    $('media-list').replaceChildren(...media.map(m => el('li', {}, (m.caption || m.kind) + ' ',
+      button('Remove', async () => {
+        ok(await db.from('media').delete().eq('id', m.id));
+        if (m.path) ok(await db.storage.from('media').remove([m.path]));
+        show();
+      }))));
+    await load();
+  }
+}
+
+async function load() {
+  items = [];
+  for (const table of ['appointments', 'slots']) {
+    const rows = ok(await db.from(table).select('*').order('starts_at', {ascending: false}).limit(1000));
+    items.push(...rows.map(r => ({...r, table, a: Date.parse(r.starts_at), b: Date.parse(r.ends_at)})));
+  }
+  draw();
+}
+
+const button = (text, job) => el('button', {type: 'button', className: 'quiet', textContent: text, onclick: () => run(job, 'pop-msg')});
+const overlaps = (x, a, b) => x.a < b && a < x.b;
+const onDay = day => items.filter(x => dayOf(x.a) === day && !(x.table === 'slots' &&
+  items.some(y => y.table === 'appointments' && overlaps(y, x.a, x.b)))).sort((x, y) => x.a - y.a);
+
+// only free times ever make it into the list
+function freeTimes(keep) {
+  const table = form.type.value, length = form.minutes.value * 60000, times = [];
+  const busy = items.filter(x => x.table === table && !(editing && x.table === editing.table && x.id === editing.id));
+  for (let m = OPEN_HOUR * 60; m < CLOSE_HOUR * 60; m += 15) times.push(`${pad(m / 60 | 0)}:${pad(m % 60)}`);
+  if (keep && !times.includes(keep)) times.push(keep);
+  const free = times.sort().filter(t => { const a = at(form.date.value, t); return length > 0 && !busy.some(x => overlaps(x, a, a + length)); });
+  form.time.replaceChildren(...free.map(t => new Option(clock(at(form.date.value, t)), t)));
+  if (free.includes(keep)) form.time.value = keep;
+  if (!free.length) form.time.add(new Option('No free times', ''));
+}
+
+function openForm(item) {
+  editing = item || null;
+  $('edit').reset(); $('edit').hidden = false; $('show-add').textContent = 'Cancel';
+  form.type.value = item?.table || 'appointments'; form.type.disabled = !!item;
+  form.date.value = item ? dayOf(item.a) : picked;
+  form.minutes.value = item ? Math.max(5, Math.round((item.b - item.a) / 60000)) : 30;
+  for (const k of ['customer_name', 'phone', 'service']) form[k].value = item?.[k] || '';
+  typeChanged(); freeTimes(item && hhmm(item.a));
+}
+function closeForm() { editing = null; $('edit').hidden = true; $('show-add').textContent = '+ Add'; }
+function typeChanged() { $('who').disabled = $('who').hidden = form.type.value === 'slots'; }
+
+function draw() {
+  $('month').textContent = month.toLocaleDateString('en-US', {month:'long', year:'numeric'});
+  $('days').replaceChildren(...Array.from({length: month.getDay()}, () => el('span')));
+  for (const d = new Date(month); d.getMonth() === month.getMonth(); d.setDate(d.getDate() + 1)) {
+    const day = key(d);
+    $('days').append(el('button', {className: `day${day === picked ? ' picked' : ''}${day === dayOf(Date.now()) ? ' today' : ''}`,
+      onclick: () => { picked = day; closeForm(); say('', 'pop-msg'); draw(); $('popup').showModal(); }},
+      String(d.getDate()), el('i', {}, ...onDay(day).slice(0, 3).map(x => el('b', {className: x.table})))));
+  }
+  $('day-title').textContent = new Date(picked + 'T00:00').toLocaleDateString('en-US', {weekday:'long', month:'long', day:'numeric'});
+  const list = onDay(picked).map(x => {
+    const now = Date.now(), booked = x.table === 'appointments';
+    const what = booked ? [x.customer_name, x.service, x.phone].filter(Boolean).join(', ') : 'Open time';
+    return el('li', {className: x.table},
+      el('div', {}, el('strong', {textContent: clock(x.a)}), el('span', {textContent: `${what}, until ${clock(x.b)}`})),
+      el('div', {className: 'actions'},
+        button('Change', async () => openForm(x)),
+        ...(booked && x.a < now && now < x.b ? [button('Done early', async () => {
+          ok(await db.from(x.table).update({ends_at: new Date().toISOString()}).eq('id', x.id)); await load(); })] : []),
+        button(booked ? 'Cancel appointment' : 'Remove', async () => {
+          if (!confirm('Remove this time?')) return;
+          ok(await db.from(x.table).delete().eq('id', x.id)); closeForm(); await load(); })));
+  });
+  $('day-list').replaceChildren(...(list.length ? list : [el('li', {textContent: 'Nothing on this day yet.'})]));
+}
+
+const submit = (id, job, msg) => $(id).onsubmit = e => { e.preventDefault(); run(() => job(e.target.elements), msg); };
+submit('edit', async f => {
+  const table = f.type.value, a = at(f.date.value, f.time.value);
+  const row = {starts_at: new Date(a).toISOString(), ends_at: new Date(a + f.minutes.value * 60000).toISOString()};
+  if (table === 'appointments') for (const k of ['customer_name', 'phone', 'service']) row[k] = f[k].value;
+  ok(await (editing ? db.from(table).update(row).eq('id', editing.id) : db.from(table).insert(row)));
+  picked = f.date.value; month = new Date(picked + 'T00:00'); month.setDate(1);
+  closeForm(); await load();
+}, 'pop-msg');
+submit('login-form', async f => { ok(await db.auth.signInWithPassword({email: f.email.value, password: f.password.value})); await show(); });
+submit('book-form', async f => {
+  ok(await db.rpc('book_slot', {slot: f.slot.value, name: f.name.value, phone: f.phone.value, service: f.service.value}));
+  $('book-form').reset(); await show(); say("You're booked.");
+});
+submit('settings', async f => {
+  ok(await db.from('settings').update({shop_name: f.shop_name.value, about: f.about.value, services: f.services.value,
+    booking_enabled: f.booking_enabled.checked}).eq('id', 1).select().single());
+  await show(); say('Saved.');
+});
+submit('upload', async f => {
+  const file = f.file.files[0], row = {caption: f.caption.value};
+  if (file) {
+    row.path = `${crypto.randomUUID()}.${file.name.split('.').pop().toLowerCase()}`;
+    ok(await db.storage.from('media').upload(row.path, file, {contentType: file.type}));
+    row.kind = file.type.startsWith('video') ? 'video' : 'photo';
+    row.url = db.storage.from('media').getPublicUrl(row.path).data.publicUrl;
+  } else {
+    const id = f.youtube.value.match(/(?:v=|youtu\.be\/|shorts\/)([\w-]{11})/)?.[1];
+    if (!id) throw new Error('Choose a file or paste a YouTube link.');
+    row.kind = 'youtube'; row.url = `https://www.youtube.com/embed/${id}`;
+  }
+  ok(await db.from('media').insert(row));
+  $('upload').reset(); await show(); say('Added to gallery.');
+});
+form.type.onchange = () => { typeChanged(); freeTimes(); };
+form.date.onchange = form.minutes.oninput = () => freeTimes(form.time.value);
+$('show-add').onclick = () => $('edit').hidden ? openForm() : closeForm();
+$('close').onclick = () => $('popup').close();
+$('prev').onclick = () => { month.setMonth(month.getMonth() - 1); draw(); };
+$('next').onclick = () => { month.setMonth(month.getMonth() + 1); draw(); };
+$('logout').onclick = () => run(async () => { await db.auth.signOut(); location.hash = 'home'; location.reload(); });
+window.onhashchange = () => run(show);
+run(show);
