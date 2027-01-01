@@ -127,7 +127,7 @@ function drawBoard() {
     events: (range, done) => done(items.filter(x => x.table === 'appointments' || onDay(dayOf(x.a)).includes(x)).map(x => ({
       title: x.table === 'slots' ? 'Open for booking' : [x.customer_name, x.service, x.phone].filter(Boolean).join(', '),
       start: wall(x.a), end: wall(x.b), classNames: [x.table], item: x}))),
-    eventClick: info => { const x = info.event.extendedProps.item; openDay(dayOf(x.a)); openForm(x); },
+    eventClick: info => { const x = info.event.extendedProps.item; openDay(dayOf(x.a)); },
     eventDrop: moved, eventResize: moved
   });
   board.render();
@@ -152,7 +152,7 @@ function draw() {
       el('div', {}, el('strong', {textContent: clock(x.a)}), el('span', {textContent: `${what}, until ${clock(x.b)}`})),
       el('div', {className: 'actions'},
         button('Change', async () => openForm(x)),
-        ...(booked ? [button('Complete', async () => {
+        ...(booked ? [button('Completed', async () => {
           ok(await db.from(x.table).update({completed: true}).eq('id', x.id).select().single()); closeForm(); await load(); })] : []),
         button(booked ? 'Cancel appointment' : 'Remove', async () => {
           if (!confirm('Remove this time?')) return;
