@@ -50,3 +50,6 @@ dialog h2{margin:1rem 0;font-size:1.6rem}
 .day-list span{color:var(--muted)}
 .inline{display:inline;margin-left:.5rem}
 .actions{display:flex;gap:.5rem;flex-wrap:wrap;justify-content:flex-end}
+.day em{font:700 .75rem var(--head);font-style:normal;background:var(--ice);color:#06101a;padding:0 .35rem;line-height:1.2}
+.day i{height:auto;min-height:1rem;align-items:center}
+.day-list li.heading{background:none;border:0;padding:.5rem 0 0;font:700 1.1rem var(--head)}

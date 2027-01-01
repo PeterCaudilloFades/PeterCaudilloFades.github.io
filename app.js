@@ -94,14 +94,35 @@ function openForm(item) {
 function closeForm() { editing = null; $('edit').hidden = true; $('show-add').textContent = '+ Add'; }
 function typeChanged() { $('who').disabled = $('who').hidden = form.type.value === 'slots'; }
 
+// number = customer appointments, small bar = open times
+function badges(day) {
+  const all = onDay(day), n = all.filter(x => x.table === 'appointments').length;
+  return [...(n ? [el('em', {textContent: n})] : []), ...(all.length > n ? [el('b', {className: 'slots'})] : [])];
+}
+function openDay(day) {
+  picked = day; month = new Date(day + 'T00:00'); month.setDate(1);
+  closeForm(); say('', 'pop-msg'); draw(); $('popup').showModal();
+}
+function summary() {
+  const now = Date.now(), next = items.filter(x => x.table === 'appointments' && x.b > now).sort((x, y) => x.a - y.a);
+  const today = next.filter(x => dayOf(x.a) === dayOf(now)).length;
+  $('summary').textContent = `${today} left today, ${next.length} coming up`;
+  $('upcoming').replaceChildren(...next.slice(0, 20).map(x => el('li', {},
+    el('div', {}, el('strong', {textContent: `${fmt(x.a, {weekday:'short', month:'short', day:'numeric'})}, ${clock(x.a)}`}),
+      el('span', {textContent: [x.customer_name, x.service, x.phone].filter(Boolean).join(', ')})),
+    el('button', {type: 'button', className: 'quiet', textContent: 'Open', onclick: () => openDay(dayOf(x.a))}))));
+  if (!next.length) $('upcoming').append(el('li', {textContent: 'No appointments coming up.'}));
+}
+
 function draw() {
+  summary();
   $('month').textContent = month.toLocaleDateString('en-US', {month:'long', year:'numeric'});
   $('days').replaceChildren(...Array.from({length: month.getDay()}, () => el('span')));
   for (const d = new Date(month); d.getMonth() === month.getMonth(); d.setDate(d.getDate() + 1)) {
     const day = key(d);
     $('days').append(el('button', {className: `day${day === picked ? ' picked' : ''}${day === dayOf(Date.now()) ? ' today' : ''}`,
-      onclick: () => { picked = day; closeForm(); say('', 'pop-msg'); draw(); $('popup').showModal(); }},
-      String(d.getDate()), el('i', {}, ...onDay(day).slice(0, 3).map(x => el('b', {className: x.table})))));
+      onclick: () => openDay(day)},
+      String(d.getDate()), el('i', {}, ...badges(day))));
   }
   $('day-title').textContent = new Date(picked + 'T00:00').toLocaleDateString('en-US', {weekday:'long', month:'long', day:'numeric'});
   const list = onDay(picked).map(x => {
@@ -117,7 +138,11 @@ function draw() {
           if (!confirm('Remove this time?')) return;
           ok(await db.from(x.table).delete().eq('id', x.id)); closeForm(); await load(); })));
   });
-  $('day-list').replaceChildren(...(list.length ? list : [el('li', {textContent: 'Nothing on this day yet.'})]));
+  const group = (title, table) => {
+    const rows = list.filter(li => li.className === table);
+    return [el('li', {className: 'heading', textContent: `${title} (${rows.length})`}), ...rows];
+  };
+  $('day-list').replaceChildren(...group('Appointments', 'appointments'), ...group('Open for booking', 'slots'));
 }
 
 const submit = (id, job, msg) => $(id).onsubmit = e => { e.preventDefault(); run(() => job(e.target.elements), msg); };
