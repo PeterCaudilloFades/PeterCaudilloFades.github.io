@@ -70,18 +70,6 @@ const overlaps = (x, a, b) => x.a < b && a < x.b;
 const onDay = day => items.filter(x => dayOf(x.a) === day && !(x.table === 'slots' &&
   items.some(y => y.table === 'appointments' && overlaps(y, x.a, x.b)))).sort((x, y) => x.a - y.a);
 
-// only free times ever make it into the list
-function freeTimes(keep) {
-  const table = form.type.value, length = form.minutes.value * 60000, times = [];
-  const busy = items.filter(x => x.table === table && !(editing && x.table === editing.table && x.id === editing.id));
-  for (let m = OPEN_HOUR * 60; m < CLOSE_HOUR * 60; m += 15) times.push(`${pad(m / 60 | 0)}:${pad(m % 60)}`);
-  if (keep && !times.includes(keep)) times.push(keep);
-  const free = times.sort().filter(t => { const a = at(form.date.value, t); return length > 0 && !busy.some(x => overlaps(x, a, a + length)); });
-  form.time.replaceChildren(...free.map(t => new Option(clock(at(form.date.value, t)), t)));
-  if (free.includes(keep)) form.time.value = keep;
-  if (!free.length) form.time.add(new Option('No free times', ''));
-}
-
 function openForm(item) {
   editing = item || null;
   $('edit').reset(); $('edit').hidden = false; $('show-add').textContent = 'Cancel';
@@ -89,7 +77,8 @@ function openForm(item) {
   form.date.value = item ? dayOf(item.a) : picked;
   form.minutes.value = item ? Math.max(5, Math.round((item.b - item.a) / 60000)) : 30;
   for (const k of ['customer_name', 'phone', 'service']) form[k].value = item?.[k] || '';
-  typeChanged(); freeTimes(item && hhmm(item.a));
+  form.time.value = item ? hhmm(item.a) : '';
+  typeChanged();
 }
 function closeForm() { editing = null; $('edit').hidden = true; $('show-add').textContent = '+ Add'; }
 function typeChanged() { $('who').disabled = $('who').hidden = form.type.value === 'slots'; }
@@ -107,15 +96,44 @@ function summary() {
   const now = Date.now(), next = items.filter(x => x.table === 'appointments' && x.b > now).sort((x, y) => x.a - y.a);
   const today = next.filter(x => dayOf(x.a) === dayOf(now)).length;
   $('summary').textContent = `${today} left today, ${next.length} coming up`;
-  $('upcoming').replaceChildren(...next.slice(0, 20).map(x => el('li', {},
-    el('div', {}, el('strong', {textContent: `${fmt(x.a, {weekday:'short', month:'short', day:'numeric'})}, ${clock(x.a)}`}),
-      el('span', {textContent: [x.customer_name, x.service, x.phone].filter(Boolean).join(', ')})),
-    el('button', {type: 'button', className: 'quiet', textContent: 'Open', onclick: () => openDay(dayOf(x.a))}))));
-  if (!next.length) $('upcoming').append(el('li', {textContent: 'No appointments coming up.'}));
+}
+
+// The board runs in "UTC" so it shows shop clock time on any device
+const wall = ms => `${dayOf(ms)}T${hhmm(ms)}:00`;
+let board;
+async function moved(info) {
+  const {event} = info, {table, id} = event.extendedProps.item;
+  const real = d => { const s = d.toISOString(); return new Date(at(s.slice(0, 10), s.slice(11, 16))).toISOString(); };
+  try {
+    ok(await db.from(table).update({starts_at: real(event.start), ends_at: real(event.end)}).eq('id', id).select().single());
+    await load();
+  } catch (e) {
+    info.revert();
+    alert(e.code === '23P01' ? 'That overlaps another appointment, so it was not moved.' : e.message);
+  }
+}
+function drawBoard() {
+  if (board) { board.refetchEvents(); board.updateSize(); return; }
+  board = new FullCalendar.Calendar($('board'), {
+    initialView: innerWidth < 700 ? 'three' : 'timeGridWeek', initialDate: dayOf(Date.now()), timeZone: 'UTC',
+    now: () => wall(Date.now()), nowIndicator: true, height: 650, allDaySlot: false, scrollTime: `${pad(OPEN_HOUR)}:00:00`,
+    editable: true, eventOverlap: (still, moving) => still.extendedProps.item.table !== moving.extendedProps.item.table,
+    snapDuration: '00:05:00', longPressDelay: 300,
+    headerToolbar: {left: 'prev,next today', center: 'title', right: 'three,timeGridWeek,all'},
+    views: {three: {type: 'timeGrid', duration: {days: 3}, buttonText: '3 days'},
+      timeGridWeek: {buttonText: 'Week'}, all: {type: 'list', duration: {days: 60}, buttonText: 'All'}},
+    events: (range, done) => done(items.filter(x => x.table === 'appointments' || onDay(dayOf(x.a)).includes(x)).map(x => ({
+      title: x.table === 'slots' ? 'Open for booking' : [x.customer_name, x.service, x.phone].filter(Boolean).join(', '),
+      start: wall(x.a), end: wall(x.b), classNames: [x.table], item: x}))),
+    eventClick: info => { const x = info.event.extendedProps.item; openDay(dayOf(x.a)); openForm(x); },
+    eventDrop: moved, eventResize: moved
+  });
+  board.render();
 }
 
 function draw() {
   summary();
+  drawBoard();
   $('month').textContent = month.toLocaleDateString('en-US', {month:'long', year:'numeric'});
   $('days').replaceChildren(...Array.from({length: month.getDay()}, () => el('span')));
   for (const d = new Date(month); d.getMonth() === month.getMonth(); d.setDate(d.getDate() + 1)) {
@@ -179,8 +197,7 @@ submit('upload', async f => {
   ok(await db.from('media').insert(row));
   $('upload').reset(); await show(); say('Added to gallery.');
 });
-form.type.onchange = () => { typeChanged(); freeTimes(); };
-form.date.onchange = form.minutes.oninput = () => freeTimes(form.time.value);
+form.type.onchange = typeChanged;
 $('show-add').onclick = () => $('edit').hidden ? openForm() : closeForm();
 $('close').onclick = () => $('popup').close();
 $('prev').onclick = () => { month.setMonth(month.getMonth() - 1); draw(); };

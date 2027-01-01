@@ -16,16 +16,18 @@
 <section id="login" hidden><h2>Barber login</h2><form id="login-form" class="stack"><label>Email <input name="email" type="email" required></label><label>Password <input name="password" type="password" required></label><button>Log in</button></form></section>
 <section id="admin" hidden>
 <h2 id="summary"></h2>
+<p>Drag an appointment to move it (on a phone, press and hold first). Drag its bottom edge to change the length. Tap it to edit.</p>
+<div id="board"></div>
+<h2>Month</h2>
 <div class="cal"><div class="cal-head"><button id="prev" aria-label="Previous month">&lsaquo;</button><h2 id="month"></h2><button id="next" aria-label="Next month">&rsaquo;</button></div>
 <div class="grid week"><span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span></div><div class="grid" id="days"></div></div>
-<h2>Coming up</h2><ul class="day-list" id="upcoming"></ul>
 <dialog id="popup" aria-labelledby="day-title">
 <div class="pop-bar"><button id="show-add">+ Add</button><button class="quiet" id="close">Close</button></div>
 <h2 id="day-title"></h2><p class="flash" id="pop-msg" role="alert" hidden></p>
 <form id="edit" class="stack" hidden>
 <label>Type <select name="type"><option value="appointments">Customer appointment</option><option value="slots">Open time customers can book</option></select></label>
 <label>Date <input name="date" type="date" required></label><label>Minutes <input name="minutes" type="number" min="5" max="480" required></label>
-<label>Free times <select name="time" required></select></label>
+<label>Time <input name="time" type="time" required></label>
 <fieldset class="stack" id="who"><label>Customer name <input name="customer_name" required></label><label>Social or contact info <input name="phone" placeholder="Instagram, email or number"></label><label>Service <input name="service"></label></fieldset>
 <button>Save</button></form>
 <ul class="day-list" id="day-list"></ul></dialog>
@@ -35,5 +37,6 @@
 <label>Or a YouTube link <input name="youtube" type="url"></label><label>Caption <input name="caption"></label><button>Add to gallery</button></form><ul id="media-list"></ul>
 </section></main>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.57.4/dist/umd/supabase.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.15/index.global.min.js"></script>
 <script src="config.js"></script><script src="app.js"></script>
 </body></html>
