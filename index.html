@@ -16,9 +16,12 @@
 <section id="login" hidden><h2>Barber login</h2><form id="login-form" class="stack"><label>Email <input name="email" type="email" required></label><label>Password <input name="password" type="password" required></label><button>Log in</button></form></section>
 <section id="admin" hidden>
 <h2 id="summary"></h2>
+<h2>All appointments</h2>
+<p id="clock"></p>
 <p>Drag an appointment to move it (on a phone, press and hold first). Drag its bottom edge to change the length. Tap it to edit.</p>
 <div id="board"></div>
-<h2>Month</h2>
+<h2>Make appointments</h2>
+<p>Tap a day, then tap + Add.</p>
 <div class="cal"><div class="cal-head"><button id="prev" aria-label="Previous month">&lsaquo;</button><h2 id="month"></h2><button id="next" aria-label="Next month">&rsaquo;</button></div>
 <div class="grid week"><span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span></div><div class="grid" id="days"></div></div>
 <dialog id="popup" aria-labelledby="day-title">

@@ -13,7 +13,7 @@ const ok = ({data, error}) => { if (error) throw error; return data; };
 const run = async (job, id) => { say('', id); try { await job(); } catch (e) {
   say(e.code === '23P01' ? 'That time is already taken.' : e.message, id); } };
 
-let items = [], picked = dayOf(Date.now()), month = new Date(picked + 'T00:00'), editing = null;
+let done = [], items = [], picked = dayOf(Date.now()), month = new Date(picked + 'T00:00'), editing = null;
 month.setDate(1);
 const form = $('edit').elements;
 
@@ -62,6 +62,8 @@ async function load() {
     const rows = ok(await db.from(table).select('*').order('starts_at', {ascending: false}).limit(1000));
     items.push(...rows.map(r => ({...r, table, a: Date.parse(r.starts_at), b: Date.parse(r.ends_at)})));
   }
+  done = items.filter(x => x.completed);
+  items = items.filter(x => !x.completed);
   draw();
 }
 
@@ -150,8 +152,8 @@ function draw() {
       el('div', {}, el('strong', {textContent: clock(x.a)}), el('span', {textContent: `${what}, until ${clock(x.b)}`})),
       el('div', {className: 'actions'},
         button('Change', async () => openForm(x)),
-        ...(booked && x.a < now && now < x.b ? [button('Done early', async () => {
-          ok(await db.from(x.table).update({ends_at: new Date().toISOString()}).eq('id', x.id)); await load(); })] : []),
+        ...(booked ? [button('Complete', async () => {
+          ok(await db.from(x.table).update({completed: true}).eq('id', x.id).select().single()); closeForm(); await load(); })] : []),
         button(booked ? 'Cancel appointment' : 'Remove', async () => {
           if (!confirm('Remove this time?')) return;
           ok(await db.from(x.table).delete().eq('id', x.id)); closeForm(); await load(); })));
@@ -160,7 +162,16 @@ function draw() {
     const rows = list.filter(li => li.className === table);
     return [el('li', {className: 'heading', textContent: `${title} (${rows.length})`}), ...rows];
   };
-  $('day-list').replaceChildren(...group('Appointments', 'appointments'), ...group('Open for booking', 'slots'));
+  $('day-list').replaceChildren(...group('Appointments', 'appointments'), ...group('Open for booking', 'slots'), ...completedRows());
+}
+
+function completedRows() {
+  const rows = done.filter(x => dayOf(x.a) === picked).sort((x, y) => x.a - y.a);
+  if (!rows.length) return [];
+  return [el('li', {className: 'heading', textContent: `Completed (${rows.length})`}), ...rows.map(x => el('li', {className: 'slots'},
+    el('span', {textContent: `${clock(x.a)}, ${x.customer_name}`}),
+    button('Undo', async () => {
+      ok(await db.from('appointments').update({completed: false}).eq('id', x.id).select().single()); await load(); })))];
 }
 
 const submit = (id, job, msg) => $(id).onsubmit = e => { e.preventDefault(); run(() => job(e.target.elements), msg); };
@@ -205,3 +216,8 @@ $('next').onclick = () => { month.setMonth(month.getMonth() + 1); draw(); };
 $('logout').onclick = () => run(async () => { await db.auth.signOut(); location.hash = 'home'; location.reload(); });
 window.onhashchange = () => run(show);
 run(show);
+
+// shows the time the red line should be at
+const tick = () => { $('clock').textContent = `The red line marks the time now: ${clock(Date.now())} (Arizona).`; };
+tick();
+setInterval(tick, 15000);
